@@ -66,11 +66,9 @@ import { setupFormMessageEventHandlers } from "./src/formChannel"
 
 import { checkWords } from './src/badWords'
 
-const HOME_GUILD_ID = "704218896298934317"
-const TECHNICIAN_ROLE_ID = "804147385923403826"
-
 import { Firestore } from "firebase-admin/firestore"
 import { initFirestore, initFirestoreCollectionListeners } from "./src/firebase"
+import { fetchServerPermissionConfigs } from './src/serverPermission'
 
 var firestoreDB: Firestore
 
@@ -100,7 +98,7 @@ client.on('clientReady', async () => {
   setupPollEditTextInputEventHandlers(client, firestoreDB)
   setupFormMessageEventHandlers(client)
 
-  initCommands()
+  initCommands(firestoreDB)
   
   initDataFetch(client)
 })
@@ -135,61 +133,65 @@ function getFormattedBuildDateString(rawBuildDate: string | number): string
 
 var botCommands: BotCommand<any>[]
 
-function initCommands()
+async function initCommands(firestoreDB: Firestore)
 {
-  var ownerUserRequirement = new BotCommandUserIDRequirement(CREATOR_USER_ID)
+  const serverPermissionMap = await fetchServerPermissionConfigs(firestoreDB)
+  const botChannelIDs = Object.values(serverPermissionMap).map(p => p.botChannelID).filter(p => p)
+  const botTesterRoleIDs = Object.values(serverPermissionMap).map(p => p.botTesterRoleID).filter(p => p)
+  const botAdminRoleIDs = Object.values(serverPermissionMap).map(p => p.botAdminRoleID).filter(p => p)
+  const developmentServerConfigs = Object.keys(serverPermissionMap)
+    .filter(s => serverPermissionMap[s].isDevelopmentServer && serverPermissionMap[s].botTesterRoleID)
+    .map(s => ({
+      serverID: s,
+      botTesterRoleID: serverPermissionMap[s].botTesterRoleID
+    }))
+  
+  const ownerUserRequirement = new BotCommandUserIDRequirement(CREATOR_USER_ID)
 
-  var developmentRequirement = new BotCommandIntersectionRequirement(
-    [
-      new BotCommandServerIDRequirement(HOME_GUILD_ID),
-      new BotCommandRoleIDRequirement(TECHNICIAN_ROLE_ID)
-    ]
-  )
+  const developmentRequirement = new BotCommandUnionRequirement(developmentServerConfigs.map(serverConfig => 
+    new BotCommandIntersectionRequirement([
+      new BotCommandServerIDRequirement(serverConfig.serverID),
+      new BotCommandRoleIDRequirement(serverConfig.botTesterRoleID)
+    ])
+  ))
 
-  var ownerUserAndDevelopmentRequirement = new BotCommandIntersectionRequirement(
+  const ownerUserAndDevelopmentRequirement = new BotCommandIntersectionRequirement(
     [
       ownerUserRequirement,
       developmentRequirement
     ]
   )
 
-  var botChannelRequirement = new BotCommandUnionRequirement(
-    [
-      new BotCommandChannelIDRequirement("720018214448398346"), // #technolog (negativity)
-      new BotCommandChannelIDRequirement("865504790502965248"), // #betabot (jacksonjude.com)
-      new BotCommandChannelIDRequirement("781235106832580638"), // #bot-stuff (TMMRAAC)
-    ]
+  const botChannelRequirement = new BotCommandUnionRequirement(
+    botChannelIDs.map(id => new BotCommandChannelIDRequirement(id))
   )
 
-  var botTesterPermissionRequirement = new BotCommandUnionRequirement(
+  const botTesterPermissionRequirement = new BotCommandUnionRequirement(
     [
-      new BotCommandRoleIDRequirement(TECHNICIAN_ROLE_ID),
-      new BotCommandRoleIDRequirement("982191695066177557"), // @bot tester (jacksonjude.com)
+      ...botTesterRoleIDs.map(id => new BotCommandRoleIDRequirement(id)),
       new BotCommandFromAliasRequirement(),
       ownerUserRequirement
     ]
   )
-  var manageChannelsPermissionRequirement = new BotCommandUnionRequirement(
+  const manageChannelsPermissionRequirement = new BotCommandUnionRequirement(
     [
       new BotCommandPermissionRequirement([PermissionFlagsBits.ManageChannels]),
       ownerUserRequirement
     ]
   )
-  var serverAdminPermissionRequirement = new BotCommandUnionRequirement(
+  const serverAdminPermissionRequirement = new BotCommandUnionRequirement(
     [
       new BotCommandPermissionRequirement([PermissionFlagsBits.Administrator]),
       ownerUserRequirement
     ]
   )
-  var botAdminPermissionRequirement = new BotCommandUnionRequirement(
+  const botAdminPermissionRequirement = new BotCommandUnionRequirement(
     [
-      new BotCommandRoleIDRequirement(TECHNICIAN_ROLE_ID),
-      new BotCommandRoleIDRequirement("1002116413051379813"), // @bot admin (jacksonjude.com)
-      new BotCommandRoleIDRequirement("1574960516512874617"), // @Bot Admin (Klimenia)
+      ...botAdminRoleIDs.map(id => new BotCommandRoleIDRequirement(id)),
       serverAdminPermissionRequirement
     ]
   )
-  var botAdminOrAliasPermissionRequirement = new BotCommandUnionRequirement(
+  const botAdminOrAliasPermissionRequirement = new BotCommandUnionRequirement(
     [
       botAdminPermissionRequirement,
       new BotCommandFromAliasRequirement(),
